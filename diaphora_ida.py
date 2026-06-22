@@ -1205,11 +1205,10 @@ class CIDABinDiff(diaphora.CBinDiff):
 
       # Try to fix bug #30 and, also, try to speed up operations as doing a
       # commit every 10 functions, as before, is overkill.
-      commit_interval = min(
-        max(1, total_funcs // 10), config.EXPORTING_FUNCTIONS_TO_COMMIT
-      )
-      if i % commit_interval == 0:
-        self.commit_and_start_transaction()
+      commit_interval = config.EXPORTING_FUNCTIONS_TO_COMMIT
+      if total_funcs > commit_interval:
+        if i % commit_interval == 0:
+          self.commit_and_start_transaction()
 
     self.commit_and_start_transaction()
     md5sum = GetInputFileMD5()
