@@ -1205,9 +1205,11 @@ class CIDABinDiff(diaphora.CBinDiff):
 
       # Try to fix bug #30 and, also, try to speed up operations as doing a
       # commit every 10 functions, as before, is overkill.
-      if total_funcs > config.EXPORTING_FUNCTIONS_TO_COMMIT:
-        if i % (total_funcs / 10) == 0:
-          self.commit_and_start_transaction()
+      commit_interval = min(
+        max(1, total_funcs // 10), config.EXPORTING_FUNCTIONS_TO_COMMIT
+      )
+      if i % commit_interval == 0:
+        self.commit_and_start_transaction()
 
     self.commit_and_start_transaction()
     md5sum = GetInputFileMD5()
@@ -2234,23 +2236,28 @@ class CIDABinDiff(diaphora.CBinDiff):
     if mba is None:
       return [], []
 
-    mba._print(vp)
-    bblocks = []
-    bb_relations = []
-    bblocks, bb_relations = self.get_microcode_bblocks(mba)
+    try:
+      mba._print(vp)
+      bblocks = []
+      bb_relations = []
+      if not self.function_summaries_only:
+        bblocks, bb_relations = self.get_microcode_bblocks(mba)
 
-    self.microcode[ea] = []
-    for line in vp.mc:
-      line = ida_lines.tag_remove(line).strip("\n")
-      pos = line.find(";")
-      if pos > -1:
-        line = line[:pos]
+      self.microcode[ea] = []
+      for line in vp.mc:
+        line = ida_lines.tag_remove(line).strip("\n")
+        pos = line.find(";")
+        if pos > -1:
+          line = line[:pos]
 
-      tokens = re.split(r"\W+", line)
-      tokens = list(filter(None, tokens))
-      if len(tokens) > 2:
-        self.microcode[ea].append(line.strip(" "))
-    return bblocks, bb_relations
+        tokens = re.split(r"\W+", line)
+        tokens = list(filter(None, tokens))
+        if len(tokens) > 2:
+          self.microcode[ea].append(line.strip(" "))
+      return bblocks, bb_relations
+    finally:
+      if not self.function_summaries_only:
+        mba.term()
 
   def decompile_and_get(self, ea):
     if not self.decompiler_available or is_spec_ea(ea):
@@ -2306,6 +2313,10 @@ class CIDABinDiff(diaphora.CBinDiff):
         first_line = line
       else:
         self.pseudo[ea].append(line)
+
+    # Exporting only needs this cfunc once. Drop it from the Hex-Rays cache so
+    # very large exports do not keep every decompiled function alive.
+    hr.mark_cfunc_dirty(ea, False)
 
     return first_line
 
