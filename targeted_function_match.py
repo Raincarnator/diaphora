@@ -18,6 +18,7 @@ import argparse
 import re
 import sys
 import threading
+import traceback
 
 import diaphora
 import diaphora_config as config
@@ -43,6 +44,12 @@ class CTargetedBinDiff(diaphora.CBinDiff):
     self.unreliable = True
     self.experimental = False
     self.verbose = False
+    self.skipped_heuristics = []
+
+  def skip_heuristic(self, name, reason):
+    self.skipped_heuristics.append((name, reason))
+    if self.verbose:
+      print(f"Skipping heuristic '{name}': {reason}")
 
   def restrict_sql(self, sql):
     replacement = (
@@ -81,20 +88,26 @@ class CTargetedBinDiff(diaphora.CBinDiff):
 
       sql = self.restrict_sql(heur["sql"].replace("%POSTFIX%", postfix))
       if sql is None:
-        if self.verbose:
-          print(f"Skipping heuristic that cannot be safely restricted: {name}")
+        self.skip_heuristic(name, "cannot be safely restricted to the target function")
         continue
       ratio = heur["ratio"]
-      if ratio == HEUR_TYPE_NO_FPS:
-        self.add_matches_from_query(sql, best)
-      elif ratio == HEUR_TYPE_RATIO:
-        self.add_matches_from_query_ratio(sql, best, partial)
-      elif ratio == HEUR_TYPE_RATIO_MAX:
-        self.add_matches_from_query_ratio_max(sql, best, partial, heur["min"])
-      elif ratio == HEUR_TYPE_RATIO_MAX_TRUSTED:
-        self.add_matches_from_query_ratio_max_trusted(sql, heur["min"])
-      else:
-        raise ValueError(f"invalid heuristic ratio type for {name}")
+      try:
+        if ratio == HEUR_TYPE_NO_FPS:
+          self.add_matches_from_query(sql, best)
+        elif ratio == HEUR_TYPE_RATIO:
+          self.add_matches_from_query_ratio(sql, best, partial)
+        elif ratio == HEUR_TYPE_RATIO_MAX:
+          self.add_matches_from_query_ratio_max(sql, best, partial, heur["min"])
+        elif ratio == HEUR_TYPE_RATIO_MAX_TRUSTED:
+          self.add_matches_from_query_ratio_max_trusted(sql, heur["min"])
+        else:
+          raise ValueError(f"invalid heuristic ratio type for {name}")
+      except (KeyboardInterrupt, SystemExit):
+        raise
+      except Exception as exc:
+        self.skip_heuristic(name, str(exc))
+        if self.verbose:
+          traceback.print_exc()
 
   def find_targeted_same_name(self):
     desc = "Perfect match, same name"
@@ -240,6 +253,12 @@ def main(argv=None):
   )
 
   bindiff.run_targeted_diff(args.diff_db)
+  if bindiff.skipped_heuristics:
+    print(f"Skipped heuristics: {len(bindiff.skipped_heuristics)}")
+    if args.verbose:
+      for name, reason in bindiff.skipped_heuristics:
+        print(f"  - {name}: {reason}")
+
   results = sorted(
     iter_results(bindiff),
     key=lambda item: (
